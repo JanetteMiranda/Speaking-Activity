@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+
+<html>
+<head>
+  <title>Reading Game Pro</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+
+  <style>
+    body {
+      font-family: 'Comic Sans MS', cursive;
+      background: linear-gradient(to right, #ffecd2, #fcb69f);
+      text-align: center;
+      margin: 0;
+      padding: 10px;
+    }
+
+    .card {
+      background: white;
+      padding: 15px;
+      border-radius: 20px;
+      max-width: 420px;
+      margin: auto;
+      margin-top: 10px;
+      box-shadow: 0 5px 15px rgba(0,0,0,0.2);
+    }
+
+    .big { font-size: 35px; margin: 10px; }
+
+    button {
+      margin: 5px;
+      padding: 10px;
+      border-radius: 20px;
+      border: none;
+      font-size: 14px;
+      cursor: pointer;
+    }
+
+    .game { display: none; }
+
+    .leaderboard {
+      text-align: left;
+      margin-top: 10px;
+    }
+  </style>
+
+</head>
+
+<body>
+
+<div class="card" id="setup">
+  <h2>📚 Reading Game PRO</h2>
+  <input id="className" placeholder="Class name"><br>
+  <input type="file" id="studentsFile"><br>
+  <input type="file" id="wordsFile"><br>
+  <button onclick="start()">Start</button>
+</div>
+
+<div class="card game" id="game">
+  <h2 id="student"></h2>
+  <div class="big" id="word"></div>
+
+  <h3>⏱ <span id="timer">5</span></h3>
+
+<button onclick="startRecording()">🎤 Record</button> <button onclick="stopRecording()">⏹ Stop</button> <button onclick="playAudio()">🔊 Play</button> <button onclick="upload()">⬆ Upload</button>
+
+<button onclick="addScore()">⭐ +1</button> <button onclick="next()">➡ Next</button>
+
+  <h3>Score: <span id="score">0</span></h3>
+
+  <div class="leaderboard" id="leaderboard"></div>
+</div>
+
+<script>
+let students=[], words=[], used=[];
+let scores={};
+let currentStudent="", currentWord="", className="";
+let mediaRecorder, audioChunks=[], audioBlob=null;
+let timerInterval;
+
+// Excel reader
+function readExcel(file, cb){
+  const r=new FileReader();
+  r.onload=e=>{
+    const wb=XLSX.read(new Uint8Array(e.target.result),{type:'array'});
+    const data=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1});
+    cb(data.flat().filter(x=>x));
+  };
+  r.readAsArrayBuffer(file);
+}
+
+// Start app
+function start(){
+  const s=document.getElementById("studentsFile").files[0];
+  const w=document.getElementById("wordsFile").files[0];
+  className=document.getElementById("className").value||"Class";
+
+  if(!s || !w){
+    alert("Upload both Excel files first!");
+    return;
+  }
+
+  readExcel(s,d1=>{
+    students=d1;
+    students.forEach(s=>scores[s]=0);
+
+    readExcel(w,d2=>{
+      words=d2;
+      document.getElementById("setup").style.display="none";
+      document.getElementById("game").style.display="block";
+      next();
+    });
+  });
+}
+
+// Next student
+function next(){
+  clearInterval(timerInterval);
+  startTimer(5);
+
+  if(used.length===students.length) used=[];
+  let avail=students.filter(s=>!used.includes(s));
+  currentStudent=avail[Math.floor(Math.random()*avail.length)];
+  used.push(currentStudent);
+
+  currentWord=words[Math.floor(Math.random()*words.length)];
+
+  document.getElementById("student").innerText=currentStudent;
+  document.getElementById("word").innerText=currentWord;
+  document.getElementById("score").innerText=scores[currentStudent];
+
+  updateLeaderboard();
+}
+
+// Timer
+function startTimer(t){
+  document.getElementById("timer").innerText=t;
+  timerInterval=setInterval(()=>{
+    t--;
+    document.getElementById("timer").innerText=t;
+    if(t<=0){ clearInterval(timerInterval); next(); }
+  },1000);
+}
+
+// Recording
+async function startRecording(){
+  audioChunks=[];
+  const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  mediaRecorder=new MediaRecorder(stream);
+  mediaRecorder.ondataavailable=e=>audioChunks.push(e.data);
+  mediaRecorder.start();
+}
+
+function stopRecording(){
+  mediaRecorder.stop();
+  mediaRecorder.onstop=()=>{
+    audioBlob=new Blob(audioChunks,{type:'audio/webm'});
+  };
+}
+
+// Playback
+function playAudio(){
+  if(!audioBlob) return alert("No recording yet!");
+  const url=URL.createObjectURL(audioBlob);
+  new Audio(url).play();
+}
+
+// Upload
+function upload(){
+  if(!audioBlob) return alert("Record first!");
+
+  const reader=new FileReader();
+  reader.onloadend=()=>{
+    const base64=reader.result.split(',')[1];
+
+    fetch("https://script.google.com/macros/s/AKfycbxwC288CnXnUm7-543Fidbs9Y5jgvacZpqBXa53EAACu3f061j7spsBGlfeseYLFSm-/exec",{
+      method:"POST",
+      body:new URLSearchParams({
+        audio:base64,
+        name:currentStudent+"_"+currentWord,
+        class:className
+      })
+    }).then(()=>alert("Uploaded to Google Drive!"));
+  };
+  reader.readAsDataURL(audioBlob);
+}
+
+// Score
+function addScore(){
+  scores[currentStudent]++;
+  document.getElementById("score").innerText=scores[currentStudent];
+  updateLeaderboard();
+}
+
+// Leaderboard
+function updateLeaderboard(){
+  let sorted=Object.entries(scores).sort((a,b)=>b[1]-a[1]);
+  let html="<h4>🏆 Leaderboard</h4>";
+  sorted.slice(0,5).forEach(([name,score])=>{
+    html+=name+": "+score+"<br>";
+  });
+  document.getElementById("leaderboard").innerHTML=html;
+}
+</script>
+
+</body>
+</html>
